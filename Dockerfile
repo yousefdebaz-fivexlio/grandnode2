@@ -1,5 +1,5 @@
 # Build stage
-FROM mcr.microsoft.com/dotnet/sdk:10.0.301 AS build-env
+FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build-env
 LABEL stage=build-env
 WORKDIR /app
 
@@ -24,7 +24,7 @@ RUN for plugin in /app/Plugins/*; do \
 RUN dotnet publish /app/Web/Grand.Web/Grand.Web.csproj -c Release -o ./build/release -p:SourceRevisionId=$GIT_COMMIT -p:GitBranch=$GIT_BRANCH
 
 # Runtime stage
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS runtime
 LABEL org.opencontainers.image.title="GrandNode" \
       org.opencontainers.image.description="GrandNode e-commerce platform" \
       org.opencontainers.image.url="https://grandnode.com" \

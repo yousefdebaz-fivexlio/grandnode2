@@ -1,0 +1,8 @@
+Scanned mcr.microsoft.com/dotnet/aspnet:10.0.15-noble with inspector-sbomgen.
+
+Confirmed fixed versions:
+- glibc@2.39-0ubuntu8.12
+- libc-bin@2.39-0ubuntu8.12
+- libc6@2.39-0ubuntu8.12
+
+These versions match the fixedInVersion for CVE-2026-84243.

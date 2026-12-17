@@ -392,7 +392,7 @@ public class BasePaymentTransactionControllerTests
         _mediatorMock.Setup(m => m.Send(It.IsAny<CanPartiallyRefundOfflineQuery>(), default)).ReturnsAsync(true);
         var model = await EditModel(transaction, null);
         Assert.IsNotNull(model);
-        Assert.AreEqual(90, model.AmountRefundable);
+        Assert.AreEqual(30, model.AmountRefundable);
         Assert.AreEqual(model.MaxAmountToRefund, model.AmountRefundable);
     }
 
@@ -499,7 +499,7 @@ public class BasePaymentTransactionControllerTests
     [TestMethod]
     public async Task PartiallyRefundPopup_Post_Success_SetsModelRefreshPage()
     {
-        var transaction = new PaymentTransaction { Id = "pt-1", TransactionAmount = 100, RefundedAmount = 0 };
+        var transaction = new PaymentTransaction { Id = "pt-1", TransactionAmount = 100, PaidAmount = 100, RefundedAmount = 0 };
         _paymentTransactionServiceMock.Setup(s => s.GetById("pt-1")).ReturnsAsync(transaction);
         _mediatorMock.Setup(m => m.Send(It.IsAny<PartiallyRefundOfflineCommand>(), default)).ReturnsAsync(true);
 
@@ -509,12 +509,14 @@ public class BasePaymentTransactionControllerTests
         Assert.IsNotNull(result);
         var resultModel = result!.Model as PaymentTransactionModel;
         Assert.IsTrue(resultModel!.RefreshPage);
+        _mediatorMock.Verify(m => m.Send(It.Is<PartiallyRefundOfflineCommand>(c => c.AmountToRefund == 50), default),
+            Times.Once);
     }
 
     [TestMethod]
     public async Task PartiallyRefundPopup_Post_ZeroAmount_ErrorsAndDoesNotSetRefreshPage()
     {
-        var transaction = new PaymentTransaction { Id = "pt-1", TransactionAmount = 100, RefundedAmount = 0 };
+        var transaction = new PaymentTransaction { Id = "pt-1", TransactionAmount = 100, PaidAmount = 100, RefundedAmount = 0 };
         _paymentTransactionServiceMock.Setup(s => s.GetById("pt-1")).ReturnsAsync(transaction);
 
         var model = new PaymentTransactionModel { AmountToRefund = 0 };
@@ -864,14 +866,14 @@ public class BasePaymentTransactionControllerTests
     [TestMethod]
     public async Task PartiallyRefundPopup_Post_Offline_SendsStaffReferenceAndNote()
     {
-        var transaction = new PaymentTransaction { Id = "pt-1", TransactionAmount = 100 };
+        var transaction = new PaymentTransaction { Id = "pt-1", TransactionAmount = 100, PaidAmount = 100 };
         _paymentTransactionServiceMock.Setup(s => s.GetById("pt-1")).ReturnsAsync(transaction);
         _mediatorMock.Setup(m => m.Send(It.IsAny<PartiallyRefundOfflineCommand>(), default)).ReturnsAsync(true);
 
         await _controller.PartiallyRefundPopup("pt-1", false,
             new PaymentTransactionModel { AmountToRefund = 20, Reference = "RF-1", Note = "Damaged box" });
 
-        _mediatorMock.Verify(m => m.Send(It.Is<PartiallyRefundOfflineCommand>(c =>
+        _mediatorMock.Verify(m => m.Send(It.Is<PartiallyRefundOfflineCommand>(c => c.AmountToRefund == 20 &&
             c.CreatedBy == "staff@shop.com" && c.Reference == "RF-1" && c.Note == "Damaged box"), default), Times.Once);
     }
 
@@ -944,5 +946,46 @@ public class BasePaymentTransactionControllerTests
         _mediatorMock.Verify(m => m.Send(It.Is<RefundOfflineCommand>(c =>
             c.PaymentTransaction == transaction && c.CreatedBy == "staff@shop.com" && c.Reference == "RF-9" &&
             c.Note == "By transfer"), default), Times.Once);
+    }
+
+    [TestMethod]
+    public async Task ConfirmGatewayCheck_Authorized_LiftsTheBlockAndSavesTheTransaction()
+    {
+        var transaction = new PaymentTransaction { Id = "pt-1", GatewayCheckRequired = true };
+        _paymentTransactionServiceMock.Setup(s => s.GetById("pt-1")).ReturnsAsync(transaction);
+
+        var result = await _controller.ConfirmGatewayCheck("pt-1") as RedirectToActionResult;
+
+        Assert.AreEqual("Edit", result?.ActionName);
+        Assert.IsFalse(transaction.GatewayCheckRequired);
+        //a write of the whole transaction, so the audit trail records who lifted the block
+        _paymentTransactionServiceMock.Verify(s => s.UpdatePaymentTransaction(transaction), Times.Once);
+    }
+
+    [TestMethod]
+    public async Task ConfirmGatewayCheck_DeniedByScope_ChangesNothing()
+    {
+        var transaction = new PaymentTransaction { Id = "pt-1", GatewayCheckRequired = true };
+        _paymentTransactionServiceMock.Setup(s => s.GetById("pt-1")).ReturnsAsync(transaction);
+        _scopeMock.Setup(s => s.HasAccess(It.IsAny<PaymentTransaction>())).ReturnsAsync(false);
+
+        var result = await _controller.ConfirmGatewayCheck("pt-1") as RedirectToActionResult;
+
+        Assert.AreEqual("List", result?.ActionName);
+        Assert.IsTrue(transaction.GatewayCheckRequired);
+        _paymentTransactionServiceMock.Verify(s => s.UpdatePaymentTransaction(It.IsAny<PaymentTransaction>()),
+            Times.Never);
+    }
+
+    [TestMethod]
+    public void ConfirmGatewayCheck_NeedsTheEditPermissionAndAPost()
+    {
+        var method = typeof(BasePaymentTransactionController).GetMethod(
+            nameof(BasePaymentTransactionController.ConfirmGatewayCheck));
+        Assert.IsNotNull(method);
+        var permission = Assert.IsInstanceOfType<Grand.Web.Common.Security.Authorization.PermissionAuthorizeActionAttribute>(
+            Attribute.GetCustomAttribute(method, typeof(Grand.Web.Common.Security.Authorization.PermissionAuthorizeActionAttribute)));
+        Assert.AreEqual(Grand.Domain.Permissions.PermissionActionName.Edit, permission.PermissionAction);
+        Assert.IsTrue(method.IsDefined(typeof(HttpPostAttribute), false));
     }
 }

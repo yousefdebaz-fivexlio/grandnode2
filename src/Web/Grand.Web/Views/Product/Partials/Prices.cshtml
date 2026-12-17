@@ -22,7 +22,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="modal-1-label">@Loc["Products.CallForPrice"]</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@Loc["Common.Close"]"></button>
             </div>
             <div class="modal-body">
                 <p class="my-4">
@@ -99,6 +99,14 @@
                     <span class="old-price mx-2">@Model.OldPrice</span>
                 </div>
             }
+        }
+
+        if (!string.IsNullOrEmpty(Model.LowestPrice30Days))
+        {
+            <div class="lowest-price col-12 px-0 small text-muted">
+                <span>@Loc["Products.Price.LowestPrice30Days"]:</span>
+                <span>@Model.LowestPrice30Days</span>
+            </div>
         }
 
         if (!string.IsNullOrEmpty(Model.BasePricePAngV))

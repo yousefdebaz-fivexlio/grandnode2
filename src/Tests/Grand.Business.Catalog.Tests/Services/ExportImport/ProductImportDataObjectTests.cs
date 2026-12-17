@@ -112,7 +112,8 @@ public class ProductImportDataObjectTests
             .ReturnsAsync(() => _inventorySettings);
         _productService = new ProductService(_cacheBase, _repository, _mediatorMock.Object,
             new AclService(new AccessControlConfig()), new MongoResourceLockTest(),
-            StockTestFixture.Ledger(_repository, _journal), StockTestFixture.UnitService());
+            StockTestFixture.Ledger(_repository, _journal), StockTestFixture.UnitService(),
+            new Mock<IProductPriceHistoryService>().Object);
         _seNameService = new SeNameService(_slugServiceMock.Object, _languageServiceMock.Object, new SeoSettings());
         _productImportDataObject = new ProductImportDataObject
         (_productService, _pictureServiceMock.Object, _productLayoutServiceMock.Object, _deliveryDateServiceMock.Object,
@@ -718,6 +719,22 @@ public class ProductImportDataObjectTests
         Assert.AreEqual(ImportRowStatus.Rejected, result.Rows[1].Status);
         Assert.IsTrue(result.Rows[1].Errors.Any(e => e.Contains("Sku")));
         Assert.IsFalse(_repository.Table.Any());
+    }
+
+    [TestMethod]
+    public async Task Import_SafetyInformation_PlainTextKeptMarkupRejected()
+    {
+        SetupLookups();
+
+        var result = await _productImportDataObject.Import(new List<ProductDto> {
+            new() { Name = "bad", SafetyInformation = "<b>Hot</b>" },
+            new() { Name = "good", SafetyInformation = "Hot surface.\nNot for children < 3 years." }
+        }, false);
+
+        Assert.AreEqual(ImportRowStatus.Rejected, result.Rows[0].Status);
+        Assert.IsTrue(result.Rows[0].Errors.Any(e => e.Contains("SafetyInformation")));
+        Assert.AreEqual(ImportRowStatus.Created, result.Rows[1].Status);
+        Assert.AreEqual("Hot surface.\nNot for children < 3 years.", _repository.Table.Single().SafetyInformation);
     }
 
     [TestMethod]

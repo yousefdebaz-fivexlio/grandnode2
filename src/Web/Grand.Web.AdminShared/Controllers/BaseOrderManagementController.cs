@@ -2,6 +2,7 @@ using System.Globalization;
 using Grand.Business.Core.Commands.Checkout.Orders;
 using Grand.Business.Core.Interfaces.Catalog.Products;
 using Grand.Business.Core.Interfaces.Checkout.Orders;
+using Grand.Business.Core.Interfaces.Checkout.Payments;
 using Grand.Business.Core.Interfaces.Common.Pdf;
 using Grand.Business.Core.Interfaces.Common.Security;
 using Grand.Business.Core.Utilities.Catalog;
@@ -32,7 +33,8 @@ public abstract class BaseOrderManagementController(
     IAdminDataScope<Order> scope,
     IOrderNoteViewModelService orderNoteViewModelService,
     IOrderAddressViewModelService orderAddressViewModelService,
-    IOrderProductViewModelService orderProductViewModelService)
+    IOrderProductViewModelService orderProductViewModelService,
+    IPaymentTransactionService paymentTransactionService)
     : BaseOrderController(orderViewModelService, orderService, translationService, contextAccessor,
         pdfService, scope)
 {
@@ -150,6 +152,14 @@ public abstract class BaseOrderManagementController(
             return RedirectToAction("Edit", "Order", new { id });
         }
 
+        //cancelling gave back the stock, loyalty points and gift vouchers, and a status change takes none of them
+        //again, so a reopened order would keep a total paid with them
+        if (order.OrderStatusId == (int)OrderStatusSystem.Cancelled)
+        {
+            Error(TranslationService.GetResource("Admin.Orders.Fields.OrderStatus.Change.Cancelled"));
+            return RedirectToAction("Edit", "Order", new { id });
+        }
+
         try
         {
             var status = await orderStatusService.GetByStatusId(model.OrderStatusId);
@@ -184,6 +194,12 @@ public abstract class BaseOrderManagementController(
     {
         if (!(await LoadAuthorizedOrder(id)).TryGet(out var order, out var denied)) return denied;
 
+        if (!ModelState.IsValid)
+        {
+            Error(ModelState);
+            return RedirectToAction("Edit", "Order", new { id });
+        }
+
         order.OrderSubtotalInclTax = model.OrderSubtotalInclTaxValue;
         order.OrderSubtotalExclTax = model.OrderSubtotalExclTaxValue;
         order.OrderSubTotalDiscountInclTax = model.OrderSubTotalDiscountInclTaxValue;
@@ -197,6 +213,7 @@ public abstract class BaseOrderManagementController(
         order.OrderTotal = model.OrderTotalValue;
         order.CurrencyRate = model.CurrencyRate;
         await OrderService.UpdateOrder(order);
+        await paymentTransactionService.SyncAmountWithOrder(order);
 
         await OrderService.InsertOrderNote(new OrderNote {
             Note = "Order totals have been edited",

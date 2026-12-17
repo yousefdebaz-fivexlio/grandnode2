@@ -81,7 +81,7 @@ public class QueuedMessagesSendScheduleTaskTests
             It.IsAny<DateTime?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>(), It.IsAny<bool>(),
             It.IsAny<int>(), It.IsAny<string>(),
             It.IsAny<int>(), It.IsAny<int>())).ReturnsAsync(() => new PagedList<QueuedEmail>
-            { new() { Bcc = "bcc", CC = "cc", EmailAccountId = "id", From = "store@shop.example", To = "customer@shop.example" } });
+            { new() { Id = "qe1", Bcc = "bcc", CC = "cc", EmailAccountId = "id", From = "store@shop.example", To = "customer@shop.example" } });
         _emailAccountServiceMock.Setup(c => c.GetEmailAccountById(It.IsAny<string>())).ReturnsAsync(new EmailAccount());
         _emailSenderMock.Setup(c => c.SendEmail(It.IsAny<EmailAccount>(), It.IsAny<string>(), It.IsAny<string>(),
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()
@@ -89,10 +89,11 @@ public class QueuedMessagesSendScheduleTaskTests
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IEnumerable<string>>(), It.IsAny<IEnumerable<EmailAttachment>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new Exception());
 
         await _task.Execute(CancellationToken.None);
+        //the entry names the message, so a failed send can be found in the queue
         _loggerMock.Verify(c => c.Log(
-            It.IsAny<LogLevel>(),
+            LogLevel.Error,
             It.IsAny<EventId>(),
-            It.IsAny<It.IsAnyType>(),
+            It.Is<It.IsAnyType>((state, _) => $"{state}".Contains("qe1")),
             It.IsAny<Exception>(),
             (Func<It.IsAnyType, Exception?, string>)It.IsAny<object>()), Times.Once);
         _queuedEmailServiceMock.Verify(c => c.UpdateSendTry(It.IsAny<QueuedEmail>()), Times.Once);
@@ -281,6 +282,40 @@ public class QueuedMessagesSendScheduleTaskTests
         });
 
         CollectionAssert.AreEqual(new[] { "template-attachment" }, attachments);
+    }
+
+    [TestMethod]
+    public async Task Execute_SendTryNotSaved_LogsItAndGoesOnWithTheNextEmails()
+    {
+        var first = new QueuedEmail { Id = "1", EmailAccountId = "id", From = "store@shop.example", To = "customer@shop.example" };
+        var next = new QueuedEmail { Id = "2", EmailAccountId = "id", From = "store@shop.example", To = "customer@shop.example" };
+        SetupQueue(first, next);
+        _emailAccountServiceMock.Setup(c => c.GetEmailAccountById(It.IsAny<string>())).ReturnsAsync(new EmailAccount());
+        var exception = new InvalidOperationException("database down");
+        _queuedEmailServiceMock.Setup(c => c.UpdateSendTry(first)).ThrowsAsync(exception);
+
+        await _task.Execute(CancellationToken.None);
+
+        //one write that fails must not leave the rest of the batch unsent
+        _queuedEmailServiceMock.Verify(c => c.UpdateSendTry(next), Times.Once);
+        _loggerMock.Verify(c => c.Log(LogLevel.Error, It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((state, _) => $"{state}".Contains("1")), exception,
+            (Func<It.IsAnyType, Exception?, string>)It.IsAny<object>()), Times.Once);
+    }
+
+    [TestMethod]
+    public async Task Execute_AttachmentListsStoredAsNull_SendsTheEmail()
+    {
+        //a document whose lists were stored as null is sent, not counted as a failed try
+        var queuedEmail = new QueuedEmail {
+            Id = "1", EmailAccountId = "id", From = "store@shop.example", To = "customer@shop.example",
+            AttachedDownloads = null!, AttachedFiles = null!, InvoiceDownloadId = "invoice"
+        };
+
+        var attachments = await SentAttachments(queuedEmail);
+
+        CollectionAssert.AreEqual(new[] { "invoice" }, attachments);
+        Assert.IsNotNull(queuedEmail.SentOnUtc);
     }
 
     private async Task<string[]?> SentAttachments(QueuedEmail queuedEmail)

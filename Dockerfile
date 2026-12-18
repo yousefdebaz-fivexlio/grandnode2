@@ -34,7 +34,8 @@ LABEL org.opencontainers.image.title="GrandNode" \
       org.opencontainers.image.licenses="GPL-3.0-only"
 
 # Security fixes of the OS packages, without waiting for a rebuilt base image
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+# perl/perl-base: CVE-2026-151128, CVE-2026-151129 (Module::Load), fixed in 5.38.2-3.2ubuntu0.9 (USN-9884-1)
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends --only-upgrade perl perl-base && rm -rf /var/lib/apt/lists/*
 
 EXPOSE 8080
 WORKDIR /app
